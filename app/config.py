@@ -51,3 +51,4 @@ def get_api_key() -> str:
             "   （左下の「Codespaces」→「Stop Current Codespace」→ 再度開く）"
         )
     return key
+RAG_NEIGHBOR_WINDOW = int(os.getenv("RAG_NEIGHBOR_WINDOW", "1"))

@@ -7,6 +7,7 @@ import re
 import sqlite3
 from contextlib import contextmanager
 from collections import defaultdict, deque
+from functools import lru_cache
 from pathlib import Path
 
 from google import genai
@@ -17,7 +18,7 @@ import sqlite_vec
 from app.config import (
     EMBEDDING_DIMENSIONS, EMBEDDING_MAX_TOKENS, EMBEDDING_MODEL,
     RAG_DB, RAG_DOCUMENT_IDS, RAG_SOURCE, RAG_TOP_K, RAG_TREE, get_api_key,
-    RAG_GRAPH, GRAPH_START_K, GRAPH_HOPS, GRAPH_MAX_RESULTS,
+    RAG_GRAPH, GRAPH_START_K, GRAPH_HOPS, GRAPH_MAX_RESULTS, RAG_NEIGHBOR_WINDOW,
 )
 
 
@@ -123,9 +124,31 @@ def open_index(path: Path):
     finally:
         db.close()
 
+@lru_cache(maxsize=1)
+def _pages_by_position() -> dict[tuple[str, int], dict]:
+    """(資料ID, ページ番号) → ページ。前後ページを引くための索引。"""
+    return {(page["document_id"], int(page["page"])): page for page in load_pages(RAG_SOURCE)}
 
-def search(query: str) -> list[dict]:
-    """質問を埋め込み、近いページを最大RAG_TOP_K件返す。"""
+
+def add_neighbor_pages(hits: list[dict], window: int) -> list[dict]:
+    """各検索結果の前後 window ページを足す。同じ資料内のみ、重複なし。"""
+    if window <= 0:
+        return hits
+    pages = _pages_by_position()
+    seen = {hit["page_id"] for hit in hits}          # 元の検索結果を先に登録しておく
+    results = []
+    for hit in hits:
+        results.append({**hit, "neighbor_of": None})
+        for offset in (o for o in range(-window, window + 1) if o != 0):
+            neighbor = pages.get((hit["document_id"], int(hit["page"]) + offset))
+            if neighbor is None or neighbor["page_id"] in seen:
+                continue
+            seen.add(neighbor["page_id"])
+            results.append({**neighbor, "distance": None, "neighbor_of": hit["page_id"]})
+    return results
+
+def search(query: str, neighbor_window: int | None = None) -> list[dict]:
+    """質問を埋め込み、近いページを最大RAG_TOP_K件返す。前後ページも足せる。"""
     if not isinstance(query, str) or not query.strip():
         raise ValueError("検索語が空です。")
     with open_index(RAG_DB) as db:
@@ -135,8 +158,9 @@ def search(query: str) -> list[dict]:
                    vec_distance_cosine(embedding, ?) AS distance
             FROM chunks ORDER BY distance, page_id LIMIT ?
         """, (sqlite_vec.serialize_float32(vector), RAG_TOP_K))
-        return [dict(row) for row in rows]
-
+        hits = [dict(row) for row in rows]
+    window = RAG_NEIGHBOR_WINDOW if neighbor_window is None else neighbor_window
+    return add_neighbor_pages(hits, window)
 
 def search_graph(query: str) -> dict:
     """ベクトル検索を入口に、前後ページと共通用語で候補を広げる。"""
@@ -151,7 +175,7 @@ def search_graph(query: str) -> dict:
             adjacent[a].add(b)
             adjacent[b].add(a)
 
-    seeds = [hit for hit in search(query) if hit["page_id"] in pages][:min(GRAPH_START_K, GRAPH_MAX_RESULTS)]
+    seeds = [hit for hit in search(query, neighbor_window=0) if hit["page_id"] in pages][:min(GRAPH_START_K, GRAPH_MAX_RESULTS)]
     seed_ids = {seed["page_id"] for seed in seeds}
     results, candidates = [], {}
     for rank, seed in enumerate(seeds):
@@ -208,4 +232,6 @@ if __name__ == "__main__":
         print(f"章: {result['section']}")
         print(f"タイトル: {result['title']}")
         print(f"ページ: {result['page']}")
+        if result.get("neighbor_of"):
+            print(f"(前後ページとして追加: {result['neighbor_of']} の隣)")
         print(f"\n{result['content']}")
