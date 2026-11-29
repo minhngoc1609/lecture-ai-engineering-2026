@@ -9,6 +9,8 @@ from functools import cache
 from pathlib import Path
 
 from app.config import api_error_message
+from mcp.server.mcpserver.exceptions import ToolError
+import random
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 MAX_RESULTS = 3
@@ -126,3 +128,41 @@ def search_graph(query: str) -> str:
         return json.dumps({"error": str(e)}, ensure_ascii=False)
     except APIError as e:
         return json.dumps({"error": api_error_message(e.code)}, ensure_ascii=False)
+
+QUIZ_MAX_QUESTIONS = 5
+
+
+def make_quiz(lecture: int, num_questions: int = 3) -> str:
+    """指定した回（1始まりの整数）の用語集から、定義を読んで用語を選ぶ4択クイズを作る。
+
+    「第2回のクイズを作って」のように、復習用の問題を頼まれたときに使う。
+    num_questions は 1〜5（既定 3）。用語集に用語がない回を指定すると、クイズを作れる回の一覧を返す。
+    返り値は問題・選択肢（A〜D）・最後に解答をまとめた Markdown。
+    """
+    terms = load_glossary()
+    available = sorted({t["lecture"] for t in terms})
+
+    if not 1 <= num_questions <= QUIZ_MAX_QUESTIONS:
+        raise ToolError(
+            f"num_questions は 1〜{QUIZ_MAX_QUESTIONS} の整数で指定してください（入力: {num_questions}）。"
+        )
+    pool = [t for t in terms if t["lecture"] == lecture]
+    if not pool:
+        raise ToolError(
+            f"第{lecture}回の用語は用語集にないため、クイズを作れません。"
+            f"lecture には {', '.join(map(str, available))} のどれかを指定してください。"
+        )
+
+    rng = random.Random(lecture)            # 同じ回なら毎回同じ問題（テスト・比較しやすい）
+    picked = rng.sample(pool, min(num_questions, len(pool)))
+    lines, answers = [f"## 第{lecture}回 用語クイズ（{len(picked)}問）"], []
+    for i, term in enumerate(picked, 1):
+        others = [t["term"] for t in pool if t["id"] != term["id"]]
+        options = rng.sample(others, 3) + [term["term"]]
+        rng.shuffle(options)
+        letter = "ABCD"[options.index(term["term"])]
+        lines.append(f"\nQ{i}. 次の説明に当てはまる用語は？\n{term['definition']}")
+        lines += [f"{'ABCD'[j]}. {opt}" for j, opt in enumerate(options)]
+        answers.append(f"Q{i}: {letter}（{term['term']}）")
+    lines.append("\n### 解答\n" + "\n".join(answers))
+    return "\n".join(lines)
