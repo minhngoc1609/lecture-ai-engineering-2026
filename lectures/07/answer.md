@@ -80,44 +80,59 @@
 
 <!-- 基礎・実装・発展1・発展2の順に進め、できたところまで書いて提出します。 -->
 
-- どこまで進んだか：基礎 / 実装 / 発展1 / 発展2
-- やったこと：
+- どこまで進んだか：基礎 / 実装 / 発展1 / 発展2 基礎 / 実装 / 発展1 / 発展2 (2-1 done; 2-2 not yet)
+- やったこと： Basic: verified the deployed app (logs, access, architecture, monthly estimate). Implementation: switched `model_id` Nova Lite -> Nova Micro, compared, reverted. Advanced 1: connected Lambda to the Gemini API (key in Secrets Manager), compared, restored Bedrock. Advanced 2-1: Lambda versions + `live` alias, 10% canary, switch, rollback, drift check.
 - 基礎の記録（動作・公開範囲・構成・月額試算。実装・発展1・発展2 は下の欄に書きます）：
-- AI ツールを使った箇所と、自分で確かめた範囲：
+  - Operation (log, exercise): `Using model: us.amazon.nova-lite-v1:0`, usage input 3 / output 30 tokens, REPORT Duration about 5.7 s (cold start + switch to the shared Bedrock role, because my own account hit `ThrottlingException` "Too many tokens per day").
+  - Access: anyone can open the page (CloudFront) but chatting requires Cognito sign-in. Only the address in `allowed_emails` can sign in; sign-up is disabled (no Create Account). The API without a token returns 401 from the API Gateway Cognito authorizer, so Lambda does not run.
+  - Architecture (`terraform state list`, 44 entries incl. data sources):
+    - CDN (CloudFront): `aws_cloudfront_distribution.website`, `aws_cloudfront_origin_access_control.website`
+    - Static files (S3): `aws_s3_bucket.website`, `aws_s3_bucket_cors_configuration.website`, `aws_s3_bucket_policy.website`, `aws_s3_bucket_public_access_block.website`, `aws_s3_object.config_js`, `aws_s3_object.frontend["assets/index-CcxwEGk7.css"]`, `aws_s3_object.frontend["assets/index-Y9S7VBKr.js"]`, `aws_s3_object.index_html`
+    - Sign-in (Cognito): `aws_cognito_user.allowed[0]`, `aws_cognito_user_pool.chatbot`, `aws_cognito_user_pool_client.chatbot`
+    - API entry (API Gateway): `aws_api_gateway_authorizer.cognito`, `aws_api_gateway_deployment.chatbot`, `aws_api_gateway_gateway_response.cors["DEFAULT_4XX"]`, `aws_api_gateway_gateway_response.cors["DEFAULT_5XX"]`, `aws_api_gateway_integration.chat_post`, `aws_api_gateway_integration.options["chat"]`, `aws_api_gateway_integration.options["root"]`, `aws_api_gateway_integration_response.options["chat"]`, `aws_api_gateway_integration_response.options["root"]`, `aws_api_gateway_method.chat_post`, `aws_api_gateway_method.options["chat"]`, `aws_api_gateway_method.options["root"]`, `aws_api_gateway_method_response.options["chat"]`, `aws_api_gateway_method_response.options["root"]`, `aws_api_gateway_resource.chat`, `aws_api_gateway_rest_api.chatbot`, `aws_api_gateway_stage.prod`
+    - Request handling (Lambda): `data.archive_file.chat_lambda`, `aws_iam_role.chat_lambda`, `aws_lambda_function.chat`, `aws_lambda_permission.api_gateway`
+    - Answers (Bedrock permission): `aws_iam_role_policy.chat_lambda_bedrock`
+    - Logs (CloudWatch Logs): `aws_cloudwatch_log_group.chat_lambda`
+  - Monthly inference estimate (Nova Lite, $0.06 / 1M input, $0.24 / 1M output): 100 users x 10 questions x 20 days = 20,000 calls. Measured per call without history: about 10 input / 64 output tokens -> 20,000 x (10 x 0.06 + 64 x 0.24) / 1M = about $0.32/month. With ongoing conversations history is resent each turn; at an average 500 input tokens: 20,000 x (500 x 0.06 + 64 x 0.24) / 1M = about $0.91/month. Lambda, API Gateway, CloudFront, S3, CloudWatch Logs and (for Advanced 1) Secrets Manager (~$0.40/secret/month) add charges; estimated before free tier, eligibility not checked.
+- AI ツールを使った箇所と、自分で確かめた範囲： Claude (in Chrome) ran the Terraform/AWS CLI commands in my Codespace terminal, wrote the Gemini and Blue/Green patches, and drafted this record. I did the SSO login, entered my email into `terraform.tfvars`, signed in to the app and chatted, created the Gemini secret myself, and approved each stage after reading the plan summaries (counts, changed resources, no unexpected destroys) and results.
 - 気づき・疑問：
+  - Reading the plan counts before every apply was the key safety check: each stage matched the expected add/change/destroy numbers, and the only destroys (2-1 setup) were the API permission and deployment being replaced.
+  - Lambda versions are immutable: after rollback, `terraform.tfvars` still says Nova Micro, but version 1 still runs Nova Lite. Routing and code are separate.
+  - Latency comparisons need cold starts and the shared-role switch excluded; the first call after each change was 5+ s.
+  - Question: with only 4 Green samples at 10%, how many samples are enough to trust a canary decision?
 
 ### 実装 の記録
 
 <!-- 実装まで進んだら書きます。 -->
 
-- 変更したところと理由：
-- plan の差分（最後の行と、変わるリソース）：
-- 変更の前後の結果（同じ質問での違い）：
-- 戻し方と、戻した結果：
+- 変更したところと理由： `model_id` in `terraform.tfvars`: `us.amazon.nova-lite-v1:0` -> `us.amazon.nova-micro-v1:0`, to see whether a cheaper Nova model is good enough for short answers. Only the Lambda environment changes.
+- plan の差分（最後の行と、変わるリソース）： `Plan: 0 to add, 1 to change, 0 to destroy.` / `aws_lambda_function.chat` updated in-place: `~ "MODEL_ID" = "us.amazon.nova-lite-v1:0" -> "us.amazon.nova-micro-v1:0"`. Apply: `0 added, 1 changed, 0 destroyed.`
+- 変更の前後の結果（同じ質問での違い）： Same question "In two sentences, what is a CDN?" (Lambda invoked directly). Before (Nova Lite): correct 2-sentence answer, input 9 / output 64 tokens, Duration about 596 ms. After (Nova Micro): correct 2-sentence answer of similar quality, input 9 / output 69 tokens, Duration about 5,028 ms (first call after the update: new execution environment + switch to the shared Bedrock role, so not a fair latency comparison).
+- 戻し方と、戻した結果： Restored `terraform.tfvars` from my backup (model_id Nova Lite), plan `0 to add, 1 to change, 0 to destroy`, apply `0 added, 1 changed, 0 destroyed`; `terraform output model_id` shows Nova Lite again.
 
 ### 発展1 の記録
 
 <!-- 発展1 まで進んだら書きます。API キーは書きません。 -->
 
-- 接続先と、使ったモデル：
-- API の仕様（認証・リクエストとレスポンスの形）：
-- API キーの渡し方：
-- 観測した失敗と、その原因・修正の根拠：
-- 動作の結果（Lambda のログなど）：
-- 元に戻した結果（発展2 に進む場合。plan の最後の行と、ログの `Using model:`）：
+- 接続先と、使ったモデル： Gemini API `generateContent`, model `gemini-3.5-flash-lite` (set via `model_id`).
+- API の仕様（認証・リクエストとレスポンスの形）： POST `https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent`, auth header `x-goog-api-key`. Request: Bedrock `messages` -> Gemini `contents` (`assistant` -> `model`, `content` -> `parts`), `inferenceConfig.maxTokens` -> `generationConfig.maxOutputTokens` (512). Response: text at `candidates[0].content.parts[].text`, tokens in `usageMetadata` (`promptTokenCount`, `candidatesTokenCount`). The frontend contract (`conversationHistory` with user/assistant) is unchanged. Implemented with `urllib.request` (no extra package), branch taken when `MODEL_ID` starts with `gemini`.
+- API キーの渡し方： Stored with the AWS CLI as `simplechat/gemini-api-key` in Secrets Manager (not in Terraform, so the key is not in state). `lambda.tf` reads only the secret metadata (`data "aws_secretsmanager_secret"`), grants `secretsmanager:GetSecretValue` for that secret only, and passes its ARN as `GEMINI_SECRET_ARN`. `index.py` reads the value once and caches it globally. The key never appears in code, Git or logs.
+- 観測した失敗と、その原因・修正の根拠： No failure in the Gemini path. First tested one minimal curl request from Codespaces (HTTP 200, 13 / 79 tokens) before changing code; checked `py_compile` and `terraform validate` before plan. Plan was `0 to add, 2 to change, 0 to destroy` (IAM policy + Lambda), as expected. Related: my own Bedrock was throttled (daily token limit), which the app already handled by switching to the shared role.
+- 動作の結果（Lambda のログなど）： Same question -> status 200, correct 2-sentence answer. Log: `Using model: gemini-3.5-flash-lite`, `promptTokenCount` 10, `candidatesTokenCount` 53, REPORT Duration 3,414 ms (Init Duration 375 ms).
+- 元に戻した結果（発展2 に進む場合。plan の最後の行と、ログの `Using model:`）： `git restore` of `index.py` and `lambda.tf`, `model_id` back to Nova Lite. Plan `0 to add, 2 to change, 0 to destroy` (removes the Secrets Manager statement, Lambda code/env back), apply `0 added, 2 changed, 0 destroyed`; log shows `Using model: us.amazon.nova-lite-v1:0`. The secret is kept until final cleanup.
 
 ### 発展2 の記録
 
 <!-- 発展2 まで進んだら書きます。plan やログは、必要な部分を貼り付けてかまいません（アカウント ID・メールアドレスは伏せます。plan は STEP 3 の手順 5 のコマンドの結果から貼ります）。 -->
 
-- 2-1 判断の基準（Green を出す前に決めたもの）：
-- 2-1 Green の変更：
-- 2-1 各段階の plan の最後の行（エイリアス化・カナリア・切り替え・切り戻し）：
-- 2-1 カナリアの結果（バージョンごとの回数、ログで見た違い）：
-- 2-1 切り替えたか、切り戻したか、その理由：
-- 2-1 切り戻しにかかった時間：
-- 2-1 Terraform を通さずに切り戻したときの plan と、どちらにそろえたか：
-- 2-2 使った AI と、指示（貼り付け）：
+- 2-1 判断の基準（Green を出す前に決めたもの）： Decided before Green: 0 errors; Green warm latency (no Init Duration) at most 2x Blue median; relevant, complete answers. If fewer than 3 warm Green samples, invoke again before deciding.
+- 2-1 Green の変更： `model_id` -> `us.amazon.nova-micro-v1:0` with `stable_version = "1"`, `canary_weight = 0.1` (version 2 = Green).
+- 2-1 各段階の plan の最後の行（エイリアス化・カナリア・切り替え・切り戻し）： alias setup `3 to add, 3 to change, 2 to destroy` (permission + deployment replaced, matches the expected counts) / canary `0 to add, 2 to change, 0 to destroy` / switch `0 to add, 1 to change, 0 to destroy` (`function_version "1" -> "2"`, `routing_config` removed) / rollback `0 to add, 1 to change, 0 to destroy` (`"2" -> "1"`). Versions: 1 = Blue (Nova Lite), 2 = Green (Nova Micro).
+- 2-1 カナリアの結果（バージョンごとの回数、ログで見た違い）： 30 invocations of `live`: version 1 x26, version 2 x4. v1: model Nova Lite, 0 errors, 26 warm, median 545 ms. v2: model Nova Micro, 0 errors, 3 warm + 1 cold start, warm median 382 ms (max 434 ms).
+- 2-1 切り替えたか、切り戻したか、その理由： Switched: all criteria met (0 errors, Green faster than Blue, enough samples, answers relevant). After the switch 10/10 invocations ran version 2. Then rolled back to version 1 to practise: 5/5 invocations ran version 1.
+- 2-1 切り戻しにかかった時間： 29 s from editing `stable_version` to `Apply complete` (plan + apply).
+- 2-1 Terraform を通さずに切り戻したときの plan と、どちらにそろえたか： After `aws lambda update-alias --function-version 2`, `terraform plan` showed drift: `~ function_version = "2" -> "1"`, `Plan: 0 to add, 1 to change, 0 to destroy.` I treated the code as authoritative and applied; the next plan showed `No changes.`
+- 2-2 使った AI と、指示（貼り付け）： Not done yet.
 - 2-2 ① デプロイの報告と、自分の判断：
 - 2-2 ② カナリアの状況の報告と、自分の判断：
 - 2-2 ③ 切り替えの報告と、自分の判断：
@@ -128,6 +143,6 @@
 <!-- 宿題まで書き終え、もう AWS を使わないと決めたときに片付けて、この欄を書いて push します。
      期限を過ぎても発展を続ける場合は「後で行う」を選んで予定の時期を書き、片付けたらこの欄を書き直して push します。 -->
 
-- 片付けの状況：済 / 後で行う（予定の時期：　　）
+- 片付けの状況：済 / 後で行う（予定の時期：　　） Later (planned by the homework deadline, around 2026-12-14). Resources and the Gemini secret remain until then.
 - `terraform destroy` の最後の行：
 - state 用のバケットの削除（`delete-state-bucket.sh` の最後の行。バケット名に含まれるアカウント ID は伏せます）：
