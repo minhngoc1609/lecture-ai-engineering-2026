@@ -4,9 +4,9 @@
 
 <!-- 終わらなかった STEP は、空欄のままでかまいません。 -->
 
-- STEP 1〜3 の判定（合格／不合格）：
-- STEP 2 で不合格になった原因（run の比較とトレースから分かったこと）：
-- 気づき・疑問：
+- Verdicts of STEP 1-3: STEP 1 pass, STEP 2 fail (citation and expected-lecture rules), STEP 3 pass
+- Why STEP 2 failed: the only condition that differed between the two runs was instructions_sha.
+  The search results had page numbers, so the cause was deleting the citation instruction
 
 ## 宿題
 
