@@ -4,23 +4,77 @@
 
 <!-- アカウント ID・メールアドレス・トークン・パスワード・画面の URL は書かないでください。`aws sts get-caller-identity` の `Arn` にはメールアドレスが含まれるので貼りません。plan は、problem.md の STEP 3 の手順 5 のコマンド（`terraform show -no-color day7.tfplan | sed ...`）の結果から貼ります。終わらなかった STEP は、空欄のままでかまいません。 -->
 
-- STEP 3 の plan の最後の行：
+- STEP 3 の plan の最後の行： `Plan: 36 to add, 0 to change, 0 to destroy.`
 - STEP 3 の plan のうち、`aws_lambda_function.chat` のブロック（`# aws_lambda_function.chat will be created` の行から、対応する `}` まで）：
 
 ```text
+  # aws_lambda_function.chat will be created
+  + resource "aws_lambda_function" "chat" {
+      + architectures                  = (known after apply)
+      + arn                            = (known after apply)
+      + code_sha256                    = (known after apply)
+      + filename                       = "./.build/chat_lambda.zip"
+      + function_name                  = "simplechat-chat"
+      + handler                        = "index.lambda_handler"
+      + id                             = (known after apply)
+      + invoke_arn                     = (known after apply)
+      + last_modified                  = (known after apply)
+      + memory_size                    = 128
+      + package_type                   = "Zip"
+      + publish                        = false
+      + qualified_arn                  = (known after apply)
+      + qualified_invoke_arn           = (known after apply)
+      + region                         = "us-east-1"
+      + reserved_concurrent_executions = -1
+      + response_streaming_invoke_arn  = (known after apply)
+      + role                           = (known after apply)
+      + runtime                        = "python3.14"
+      + signing_job_arn                = (known after apply)
+      + signing_profile_version_arn    = (known after apply)
+      + skip_destroy                   = false
+      + source_code_hash               = "97za2F2JQ5p2DkQFhVZZKgsRebHPG5rElraaqnXIPoM="
+      + source_code_size               = (known after apply)
+      + tags_all                       = {
+          + "Environment" = "Dev"
+          + "ManagedBy"   = "Terraform"
+          + "Project"     = "simplechat"
+        }
+      + timeout                        = 30
+      + version                        = (known after apply)
 
+      + environment {
+          + variables = {
+              + "MODEL_ID"                = "us.amazon.nova-lite-v1:0"
+              + "SHARED_BEDROCK_ROLE_ARN" = "arn:aws:iam::<ACCOUNT_ID>:role/simplechat-shared-bedrock"
+            }
+        }
+
+      + ephemeral_storage (known after apply)
+
+      + logging_config (known after apply)
+
+      + tracing_config (known after apply)
+    }
 ```
 
-- STEP 4 の apply の最後の行：
-- STEP 4 の `cloudfront_distribution_id`：
-- STEP 5 のログイン前の API の結果（`curl` の 1 行目）：
+- STEP 4 の apply の最後の行： `Apply complete! Resources: 36 added, 0 changed, 0 destroyed.`
+- STEP 4 の `cloudfront_distribution_id`： `EXU4ME37V0TB`
+- STEP 5 のログイン前の API の結果（`curl` の 1 行目）： `HTTP/2 401`
 - STEP 5 の Lambda のログ（STEP 5 の手順 7 のコマンドで表示された行）：
 
 ```text
-
+2026-12-07T04:01:50.866000+00:00 2026/12/07/[$LATEST]d092af02d8c341b7b16833f84bccefc7 Using model: us.amazon.nova-lite-v1:0
+2026-12-07T04:01:53.410000+00:00 2026/12/07/[$LATEST]d092af02d8c341b7b16833f84bccefc7 Switching to the shared Bedrock role (temporary, for lecture 7): arn:aws:iam::<ACCOUNT_ID>:role/simplechat-shared-bedrock
+2026-12-07T04:01:54.856000+00:00 2026/12/07/[$LATEST]d092af02d8c341b7b16833f84bccefc7 Bedrock response: {"output": {"message": {"content": [{"text": "Hello! How can I assist you today? If you have any questions or need information on a specific topic, feel free to let me know."}], "role": "assistant"}}, "stopReason": "end_turn", "usage": {"inputTokens": 3, "outputTokens": 30, "totalTokens": 33, "cacheReadInputTokenCount": 0, "cacheWriteInputTokenCount": 0}}
+2026-12-07T04:01:54.859000+00:00 2026/12/07/[$LATEST]d092af02d8c341b7b16833f84bccefc7 REPORT RequestId: ef7228a1-333d-4c29-b01c-2ccb17d963cd	Duration: 5658.34 ms	Billed Duration: 5931 ms	Memory Size: 128 MB	Max Memory Used: 92 MB	Init Duration: 271.78 ms
 ```
 
 - 気づき・疑問：
+  - STEP 1: the Bedrock test in my own account returned `ThrottlingException` ("Too many tokens per day"): a new account has no daily token allowance yet. The deployed Lambda tried my account first, then switched to the shared Bedrock role (the `Switching` line in the logs), so the chat still answered with `us.amazon.nova-lite-v1:0`.
+  - The plan created 36 resources with 0 changes/destroys, matching the expected count for one email. The Lambda block shows the model ID, timeout and the shared role ARN passed as environment variables (account IDs redacted).
+  - Access: the page (CloudFront) is public, but chatting needs a Cognito login; only the email in `allowed_emails` can sign in and sign-up is disabled. The API without a token returned 401 from the API Gateway Cognito authorizer, so Lambda did not run.
+  - One short question ("Hello"): input 3 / output 30 tokens; `REPORT` Duration about 5.7 s, which includes the cold start and the extra AssumeRole for the shared role.
+  - Question: how long until a new account gets its own Bedrock daily quota, and does the first call after switching always pay the AssumeRole latency?
 
 ## 宿題
 
