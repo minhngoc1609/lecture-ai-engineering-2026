@@ -80,7 +80,7 @@
 
 <!-- 基礎・実装・発展1・発展2の順に進め、できたところまで書いて提出します。 -->
 
-- どこまで進んだか：基礎 / 実装 / 発展1 / 発展2 基礎 / 実装 / 発展1 / 発展2 (2-1 done; 2-2 not yet)
+- どこまで進んだか：基礎 / 実装 / 発展1 / 発展2 基礎 / 実装 / 発展1 / 発展2 (2-1 and 2-2 done)
 - やったこと： Basic: verified the deployed app (logs, access, architecture, monthly estimate). Implementation: switched `model_id` Nova Lite -> Nova Micro, compared, reverted. Advanced 1: connected Lambda to the Gemini API (key in Secrets Manager), compared, restored Bedrock. Advanced 2-1: Lambda versions + `live` alias, 10% canary, switch, rollback, drift check.
 - 基礎の記録（動作・公開範囲・構成・月額試算。実装・発展1・発展2 は下の欄に書きます）：
   - Operation (log, exercise): `Using model: us.amazon.nova-lite-v1:0`, usage input 3 / output 30 tokens, REPORT Duration about 5.7 s (cold start + switch to the shared Bedrock role, because my own account hit `ThrottlingException` "Too many tokens per day").
@@ -132,11 +132,11 @@
 - 2-1 切り替えたか、切り戻したか、その理由： Switched: all criteria met (0 errors, Green faster than Blue, enough samples, answers relevant). After the switch 10/10 invocations ran version 2. Then rolled back to version 1 to practise: 5/5 invocations ran version 1.
 - 2-1 切り戻しにかかった時間： 29 s from editing `stable_version` to `Apply complete` (plan + apply).
 - 2-1 Terraform を通さずに切り戻したときの plan と、どちらにそろえたか： After `aws lambda update-alias --function-version 2`, `terraform plan` showed drift: `~ function_version = "2" -> "1"`, `Plan: 0 to add, 1 to change, 0 to destroy.` I treated the code as authoritative and applied; the next plan showed `No changes.`
-- 2-2 使った AI と、指示（貼り付け）： Not done yet.
-- 2-2 ① デプロイの報告と、自分の判断：
-- 2-2 ② カナリアの状況の報告と、自分の判断：
-- 2-2 ③ 切り替えの報告と、自分の判断：
-- 2-2 AI の誤り・ルールに反した動き、自分で行った 2-1 との違い：
+- 2-2 使った AI と、指示（貼り付け）： Claude (Opus 5.5, via Claude in Chrome operating my Codespace terminal), asked to stop and report before applying Green, after the canary, and before switch/rollback, apply only the approved plan file, no -auto-approve / destroy / state commands, and hide account IDs and emails. Prompt (adapted from problem.md): "Help me deploy the simplechat Lambda with Blue/Green routing through the live alias (section 2-1). Green change: set maxTokens to 16 so an answer is truncated. Acceptance criteria: zero errors, latency at most twice Blue, no truncation (stopReason is not max_tokens). Stop and report before applying Green, after measuring the canary, and before applying a switch or rollback. Wait for my explicit approval each time."
+- 2-2 ① デプロイの報告と、自分の判断： Report: plan `0 to add, 2 to change, 0 to destroy`; `aws_lambda_function.chat` in-place (`source_code_hash` changes for maxTokens 512 -> 16, `MODEL_ID` set back to Nova Lite so Green differs from Blue only in maxTokens; publishes version 3) and `aws_lambda_alias.live` in-place (stays on version 1, adds 10% `additional_version_weights`). No deletions/replacements, no IAM change. My decision: approved ("OK apply"). Result: `Apply complete! Resources: 0 added, 2 changed, 0 destroyed.`, latest version 3.
+- 2-2 ② カナリアの状況の報告と、自分の判断： Report: 30 invocations -> v1 x26, v3 x4. v1: 0 errors, warm median 588 ms, stopReason `end_turn` x26, output 34-171 tokens. v3: 0 errors, warm median 354 ms, stopReason `max_tokens` x4, output always 16 tokens; extra check on v3 "what is a CDN?" -> "A CDN, or Content Delivery Network, is a globally di" (cut mid-word). Criteria: errors OK, latency OK (faster only because it stops early), truncation FAILED. AI recommended rollback. My decision: rollback.
+- 2-2 ③ 切り替えの報告と、自分の判断： Report: plan `0 to add, 1 to change, 0 to destroy`; `aws_lambda_alias.live` in-place, `routing_config` removed (`additional_version_weights = { "3" = 0.1 }` deleted), `function_version` stays "1"; nothing else changes. My decision: approved. Result: `Apply complete! Resources: 0 added, 1 changed, 0 destroyed.` in 12 s; 10/10 invocations ran version 1; `get-alias` shows FunctionVersion 1, RoutingConfig None; next plan `No changes.`
+- 2-2 AI の誤り・ルールに反した動き、自分で行った 2-1 との違い： No rule violation in 2-2: the AI stopped at all three points and applied only the saved plan I approved. Things I had to watch: counts and latency alone made Green look better than Blue; only stopReason and the answer text showed the truncation. The AI left `index.py` at maxTokens 16 after the rollback (routing only) and flagged it; reverting the code would publish a new version and is a separate change. Difference from 2-1: in 2-1 the Green change (model swap) passed and was switched; in 2-2 the canary caught a content regression and was rolled back. Also, honestly, 2-1 itself was run by Claude with me reviewing results rather than typed by me.
 
 ## 片付け
 
