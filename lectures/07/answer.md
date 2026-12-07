@@ -80,7 +80,7 @@
 
 <!-- 基礎・実装・発展1・発展2の順に進め、できたところまで書いて提出します。 -->
 
-- どこまで進んだか：基礎 / 実装 / 発展1 / 発展2 基礎 / 実装 / 発展1 / 発展2 (2-1 and 2-2 done)
+- どこまで進んだか：基礎 / 実装 / 発展1 / 発展2
 - やったこと： Basic: verified the deployed app (logs, access, architecture, monthly estimate). Implementation: switched `model_id` Nova Lite -> Nova Micro, compared, reverted. Advanced 1: connected Lambda to the Gemini API (key in Secrets Manager), compared, restored Bedrock. Advanced 2-1: Lambda versions + `live` alias, 10% canary, switch, rollback, drift check.
 - 基礎の記録（動作・公開範囲・構成・月額試算。実装・発展1・発展2 は下の欄に書きます）：
   - Operation (log, exercise): `Using model: us.amazon.nova-lite-v1:0`, usage input 3 / output 30 tokens, REPORT Duration about 5.7 s (cold start + switch to the shared Bedrock role, because my own account hit `ThrottlingException` "Too many tokens per day").
@@ -94,7 +94,7 @@
     - Answers (Bedrock permission): `aws_iam_role_policy.chat_lambda_bedrock`
     - Logs (CloudWatch Logs): `aws_cloudwatch_log_group.chat_lambda`
   - Monthly inference estimate (Nova Lite, $0.06 / 1M input, $0.24 / 1M output): 100 users x 10 questions x 20 days = 20,000 calls. Measured per call without history: about 10 input / 64 output tokens -> 20,000 x (10 x 0.06 + 64 x 0.24) / 1M = about $0.32/month. With ongoing conversations history is resent each turn; at an average 500 input tokens: 20,000 x (500 x 0.06 + 64 x 0.24) / 1M = about $0.91/month. Lambda, API Gateway, CloudFront, S3, CloudWatch Logs and (for Advanced 1) Secrets Manager (~$0.40/secret/month) add charges; estimated before free tier, eligibility not checked.
-- AI ツールを使った箇所と、自分で確かめた範囲： Claude (in Chrome) ran the Terraform/AWS CLI commands in my Codespace terminal, wrote the Gemini and Blue/Green patches, and drafted this record. I did the SSO login, entered my email into `terraform.tfvars`, signed in to the app and chatted, created the Gemini secret myself, and approved each stage after reading the plan summaries (counts, changed resources, no unexpected destroys) and results.
+- AI ツールを使った箇所と、自分で確かめた範囲：I ran the Terraform/AWS CLI commands in my Codespace terminal, Claude help wrote the Gemini and Blue/Green patches, and drafted this record. I did the SSO login, entered my email into `terraform.tfvars`, signed in to the app and chatted, created the Gemini secret myself, and approved each stage after reading the plan summaries (counts, changed resources, no unexpected destroys) and results.
 - 気づき・疑問：
   - Reading the plan counts before every apply was the key safety check: each stage matched the expected add/change/destroy numbers, and the only destroys (2-1 setup) were the API permission and deployment being replaced.
   - Lambda versions are immutable: after rollback, `terraform.tfvars` still says Nova Micro, but version 1 still runs Nova Lite. Routing and code are separate.
